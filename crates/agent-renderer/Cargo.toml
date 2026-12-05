@@ -12,6 +12,8 @@ agent-renderer-core = { workspace = true }
 agent-renderer-wgpu = { workspace = true }
 
 [dev-dependencies]
+agent-renderer-ipc = { workspace = true }
+agent-renderer-viewport = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
 glam = { workspace = true }

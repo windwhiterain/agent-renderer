@@ -1,10 +1,12 @@
+use serde::{Deserialize, Serialize};
+
 use std::collections::BTreeMap;
 
 use crate::RenderError;
 use crate::graph::{BufferId, PipelineId, PipelineSpec, TextureId};
 
 /// How a buffer may be used by the backend.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BufferUsage {
     pub vertex: bool,
     pub index: bool,
@@ -45,7 +47,7 @@ impl BufferUsage {
 }
 
 /// A versioned CPU-side buffer resource.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BufferResource {
     pub bytes: Vec<u8>,
     pub usage: BufferUsage,
@@ -53,7 +55,7 @@ pub struct BufferResource {
 }
 
 /// The texture formats needed by an editor viewport and its offscreen still path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextureFormat {
     Rgba8Unorm,
     Rgba8UnormSrgb,
@@ -67,7 +69,7 @@ impl TextureFormat {
 }
 
 /// How a texture may be used by the backend.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextureUsage {
     pub render_attachment: bool,
     pub copy_src: bool,
@@ -93,7 +95,7 @@ impl TextureUsage {
 }
 
 /// A versioned CPU-side texture description.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TextureResource {
     pub width: u32,
     pub height: u32,
@@ -103,7 +105,7 @@ pub struct TextureResource {
 }
 
 /// All CPU-side resources a graph can reference.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Resources {
     buffers: BTreeMap<BufferId, BufferResource>,
     textures: BTreeMap<TextureId, TextureResource>,

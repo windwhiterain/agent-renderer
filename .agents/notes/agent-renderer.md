@@ -10,6 +10,12 @@ Advanced offline rendering is outside this crate. An editor may export its own s
 
 The graph contract is informed by `windwhiterain/whiting` at `d3cbb8669386c9bc7382d15135634a4dfcfbacfa`, especially `crates/graphics`. The headless `whiting` renderer is not reused as a realtime backend because it recreates buffer and texture caches and reads pixels back on every render.
 
+## Process mode
+
+The direct and IPC paths share `agent-renderer-viewport`, `WgpuRenderer`, graph validation, resource caches, uniform updates, bind group caches, and still rendering. The IPC daemon owns the window and surface; the client owns input policy and camera state. Raw input events flow from daemon to client, and uniform bytes flow from client to daemon.
+
+Cross-process HWND transfer was rejected because it violates the `raw-window-handle` safety contract. No unsafe surface path was added.
+
 ## First milestone
 
 - A scene-independent render graph with clear and draw passes.
@@ -32,6 +38,7 @@ The graph contract is informed by `windwhiterain/whiting` at `d3cbb8669386c9bc73
 - No Cycles integration.
 - No RPC control plane in the first milestone.
 - No disk pipeline cache in the first milestone.
+- No shared-memory transport in the first IPC milestone; local TCP with length-prefixed postcard messages is the initial protocol.
 
 ## Verification
 
@@ -47,3 +54,4 @@ Observed on 2026-12-05:
 - Realtime: one real winit frame at `1680x1260` on `NVIDIA GeForce RTX 3060 Laptop GPU`.
 - No `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, or `unimplemented!` calls in `crates/`.
 - After the uniform/bind-group optimization, the still PNG remained byte-identical: `800x600`, `20669` bytes, the same SHA-256, and the realtime smoke frame still rendered on the RTX 3060.
+- IPC smoke: daemon listened on `127.0.0.1:65455`; the client completed `Hello`, `SetState`, `UpdateUniform`, `RenderStill`, and `Shutdown`. The returned PNG was `1680x1260`, `64507` bytes, SHA-256 `66ac6c74c6261f0717a4e31e944292ae4ebe222b5fcb912314c03e8fff927a8a`, with non-uniform pixels.

@@ -1,0 +1,24 @@
+[package]
+name = "agent-renderer-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Binary process protocol and client for a separate agent-renderer process"
+
+[dependencies]
+agent-renderer = { workspace = true }
+agent-renderer-viewport = { workspace = true }
+winit = { workspace = true }
+pollster = { workspace = true }
+serde = { workspace = true }
+postcard = { workspace = true }
+thiserror = { workspace = true }
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "agent-renderer-daemon"
+path = "src/bin/daemon.rs"

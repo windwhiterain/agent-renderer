@@ -8,6 +8,8 @@ The same render graph can be executed realtime into a `wgpu::TextureView` or off
 
 - `crates/agent-renderer-core`: graph, resources, validation, and public types.
 - `crates/agent-renderer-wgpu`: persistent wgpu realtime and still backend.
+- `crates/agent-renderer-viewport`: shared winit window, surface, input, and render-loop runtime.
+- `crates/agent-renderer-ipc`: binary process protocol, client, and renderer daemon.
 - `crates/agent-renderer`: public facade and examples.
 
 ## Examples
@@ -17,6 +19,15 @@ mbx run -p agent-renderer --example viewport
 mbx run -p agent-renderer --example viewport -- --smoke
 mbx run -p agent-renderer --example still
 ```
+
+## Separate renderer process
+
+```text
+mbx run -p agent-renderer-ipc --bin agent-renderer-daemon -- 127.0.0.1:0
+mbx run -p agent-renderer --example ipc_viewport -- 127.0.0.1:<port>
+```
+
+The daemon owns the winit window, surface, `WgpuRenderer`, and GPU caches. The client owns orbit/input policy and sends the same `Graph`, `Resources`, and per-frame uniform bytes used by the direct path. The daemon forwards raw input events to the client. Add `--smoke` to the client to render one still PNG through IPC and shut the daemon down.
 
 The viewport example renders a coloured cube with orbit and wheel camera controls. The still example renders the same graph offscreen and writes PNG bytes.
 

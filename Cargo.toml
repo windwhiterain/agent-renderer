@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/agent-renderer-core", "crates/agent-renderer-wgpu", "crates/agent-renderer"]
+members = [
+    "crates/agent-renderer-core",
+    "crates/agent-renderer-wgpu",
+    "crates/agent-renderer-viewport",
+    "crates/agent-renderer-ipc",
+    "crates/agent-renderer",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,9 +18,14 @@ authors = ["agent-renderer contributors"]
 [workspace.dependencies]
 agent-renderer-core = { path = "crates/agent-renderer-core" }
 agent-renderer-wgpu = { path = "crates/agent-renderer-wgpu" }
+agent-renderer-viewport = { path = "crates/agent-renderer-viewport" }
+agent-renderer-ipc = { path = "crates/agent-renderer-ipc" }
+agent-renderer = { path = "crates/agent-renderer" }
 thiserror = "2"
 wgpu = "30"
 png = "0.17"
 winit = "0.30"
 glam = "0.30"
 pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["alloc"] }

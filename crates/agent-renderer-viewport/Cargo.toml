@@ -1,0 +1,16 @@
+[package]
+name = "agent-renderer-viewport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shared winit viewport runtime for direct and IPC agent-renderer hosts"
+
+[dependencies]
+agent-renderer = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+
+[lib]
+doctest = false

@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{RenderError, Resources};
 
 /// A stable identifier for a GPU buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct BufferId(pub u32);
 
 impl BufferId {
@@ -11,7 +13,7 @@ impl BufferId {
 }
 
 /// A stable identifier for a GPU texture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TextureId(pub u32);
 
 impl TextureId {
@@ -21,7 +23,7 @@ impl TextureId {
 }
 
 /// A stable identifier for a compiled pipeline description.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PipelineId(pub u32);
 
 impl PipelineId {
@@ -31,21 +33,21 @@ impl PipelineId {
 }
 
 /// The output of a pass. `Surface` means the current realtime or still output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Target {
     Surface,
     Texture(TextureId),
 }
 
 /// How an attachment is treated at the start of a pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LoadOp {
     Clear,
     Load,
 }
 
 /// The primitive topology a draw pass submits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PrimitiveTopology {
     PointList,
     LineList,
@@ -53,7 +55,7 @@ pub enum PrimitiveTopology {
 }
 
 /// The format of one vertex attribute.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VertexFormat {
     Float32,
     Float32x2,
@@ -62,7 +64,7 @@ pub enum VertexFormat {
 }
 
 /// One attribute in a vertex buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct VertexAttribute {
     pub location: u32,
     pub format: VertexFormat,
@@ -70,7 +72,7 @@ pub struct VertexAttribute {
 }
 
 /// Depth comparison used by a pipeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CompareFunction {
     Never,
     Less,
@@ -83,21 +85,21 @@ pub enum CompareFunction {
 }
 
 /// Depth state for a pipeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DepthState {
     pub write_enabled: bool,
     pub compare: CompareFunction,
 }
 
 /// Colour blending for a pipeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BlendMode {
     Opaque,
     Alpha,
 }
 
 /// A pipeline description. Shader source is compiled and cached by the backend.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PipelineSpec {
     pub vertex_shader: String,
     pub fragment_shader: String,
@@ -109,21 +111,21 @@ pub struct PipelineSpec {
 }
 
 /// An indexed draw's index buffer and index width.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IndexBinding {
     pub buffer: BufferId,
     pub format: IndexFormat,
 }
 
 /// The width of an index buffer element.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IndexFormat {
     Uint16,
     Uint32,
 }
 
 /// A draw pass in a render graph.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrawPass {
     pub pipeline: PipelineId,
     pub vertices: BufferId,
@@ -139,7 +141,7 @@ pub struct DrawPass {
 }
 
 /// One command in a render graph.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Pass {
     Clear {
         target: Target,
@@ -151,7 +153,7 @@ pub enum Pass {
 }
 
 /// An ordered, scene-independent render graph.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
     pub passes: Vec<Pass>,
 }

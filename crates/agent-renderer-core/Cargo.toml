@@ -8,6 +8,7 @@ authors.workspace = true
 description = "Scene-independent render graph and resource types for editor GUIs"
 
 [dependencies]
+serde = { workspace = true }
 thiserror = { workspace = true }
 
 [lib]
