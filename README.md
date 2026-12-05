@@ -29,6 +29,8 @@ mbx run -p agent-renderer --example ipc_viewport -- 127.0.0.1:<port>
 
 The daemon owns the winit window, surface, `WgpuRenderer`, and GPU caches. The client owns orbit/input policy and sends the same `Graph`, `Resources`, and per-frame uniform bytes used by the direct path. The daemon forwards raw input events to the client. Add `--smoke` to the client to render one still PNG through IPC and shut the daemon down.
 
+The daemon also writes `.dev/agent-renderer-daemon.json` with its app and control endpoints. The project skill at `.agents/skills/window-event` can inject mouse, keyboard, and text events, query status, capture the current viewport, and shut the daemon down.
+
 The viewport example renders a coloured cube with orbit and wheel camera controls. The still example renders the same graph offscreen and writes PNG bytes.
 
 Structural resources are prepared with `WgpuRenderer::prepare`. Per-frame uniform data is written in place with `WgpuRenderer::update_uniform`, so the realtime path does not allocate or replace buffers each frame. GPU objects live only as long as their `WgpuRenderer` process; only backend-specific pipeline compilation data can optionally be persisted to disk.

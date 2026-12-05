@@ -92,6 +92,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 distance = (distance * (1.0 - lines * 0.08)).clamp(1.5, 30.0);
                 update_camera(&mut client, yaw, pitch, distance, width, height)?;
             }
+            InputEvent::KeyInput { key, pressed } => {
+                println!("key {key} pressed={pressed}");
+                if key == "Escape" && pressed {
+                    break;
+                }
+            }
+            InputEvent::TextInput { text } => println!("text {text}"),
             InputEvent::CloseRequested => break,
         }
     }

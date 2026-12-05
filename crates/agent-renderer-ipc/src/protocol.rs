@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Command {
@@ -36,6 +36,8 @@ pub enum InputEvent {
     MouseInput { button: u8, pressed: bool },
     CursorMoved { x: f64, y: f64 },
     MouseWheel { lines: f32 },
+    KeyInput { key: String, pressed: bool },
+    TextInput { text: String },
     CloseRequested,
 }
 

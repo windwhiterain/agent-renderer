@@ -1,14 +1,29 @@
 use std::error::Error;
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::path::PathBuf;
 
 use agent_renderer::{Graph, RenderError, Resources, WgpuRenderer};
-use agent_renderer_ipc::{Command, InputEvent, PROTOCOL_VERSION, Response, write_message};
+use agent_renderer_ipc::{
+    Command, ControlCommand, ControlServer, InputEvent, PROTOCOL_VERSION, Response, write_message,
+};
 use agent_renderer_viewport::{ViewportApp, run_viewport};
+use base64::Engine;
+use serde::Serialize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+
+#[derive(Serialize)]
+struct DaemonEndpoints {
+    pid: u32,
+    app: SocketAddr,
+    control: SocketAddr,
+    protocol: u32,
+}
 
 struct IpcApp {
     listener: TcpListener,
+    control: ControlServer,
     client: Option<std::net::TcpStream>,
     read_buffer: Vec<u8>,
     read_offset: usize,
@@ -20,13 +35,21 @@ struct IpcApp {
 }
 
 impl IpcApp {
-    fn new(bind: SocketAddr) -> Result<(Self, SocketAddr), Box<dyn Error>> {
+    fn new(bind: SocketAddr) -> Result<(Self, DaemonEndpoints), Box<dyn Error>> {
         let listener = TcpListener::bind(bind)?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
+        let (control, control_address) = ControlServer::new(SocketAddr::from(([127, 0, 0, 1], 0)))?;
+        let endpoints = DaemonEndpoints {
+            pid: std::process::id(),
+            app: address,
+            control: control_address,
+            protocol: PROTOCOL_VERSION,
+        };
         Ok((
             Self {
                 listener,
+                control,
                 client: None,
                 read_buffer: Vec::new(),
                 read_offset: 0,
@@ -36,7 +59,7 @@ impl IpcApp {
                 height: 720,
                 exit: false,
             },
-            address,
+            endpoints,
         ))
     }
 
@@ -149,6 +172,59 @@ impl IpcApp {
         }
     }
 
+    fn poll_control(&mut self, renderer: &mut WgpuRenderer) -> Result<(), RenderError> {
+        let IpcApp {
+            control,
+            client,
+            graph,
+            resources,
+            width,
+            height,
+            exit,
+            ..
+        } = self;
+        control
+            .poll(|command| match command {
+                ControlCommand::Status => Ok(serde_json::json!({
+                    "ok": true,
+                    "app_connected": client.is_some(),
+                    "width": *width,
+                    "height": *height,
+                    "protocol": PROTOCOL_VERSION,
+                })),
+                ControlCommand::Shutdown => {
+                    *exit = true;
+                    Ok(serde_json::json!({ "ok": true }))
+                }
+                ControlCommand::RenderStill {
+                    width: requested_width,
+                    height: requested_height,
+                } => {
+                    let still_width = requested_width.unwrap_or(*width);
+                    let still_height = requested_height.unwrap_or(*height);
+                    let png = renderer
+                        .render_png(graph, resources, still_width, still_height)
+                        .map_err(|error| error.to_string())?;
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+                    Ok(serde_json::json!({
+                        "ok": true,
+                        "width": still_width,
+                        "height": still_height,
+                        "png_base64": encoded,
+                    }))
+                }
+                command => {
+                    let event = command.into_input()?;
+                    let stream = client
+                        .as_mut()
+                        .ok_or_else(|| "no app client is connected".to_owned())?;
+                    write_message(stream, &event).map_err(|error| error.to_string())?;
+                    Ok(serde_json::json!({ "ok": true }))
+                }
+            })
+            .map_err(|error| RenderError::Backend(error))
+    }
+
     fn send_response(&mut self, response: &Response) -> Result<(), String> {
         let Some(stream) = self.client.as_mut() else {
             return Ok(());
@@ -202,6 +278,10 @@ impl ViewportApp for IpcApp {
                 };
                 InputEvent::MouseWheel { lines }
             }
+            WindowEvent::KeyboardInput { event, .. } => InputEvent::KeyInput {
+                key: format!("{:?}", event.logical_key),
+                pressed: event.state == ElementState::Pressed,
+            },
             WindowEvent::CloseRequested => InputEvent::CloseRequested,
             _ => return,
         };
@@ -216,7 +296,8 @@ impl ViewportApp for IpcApp {
         _width: u32,
         _height: u32,
     ) -> Result<(), RenderError> {
-        self.poll_commands(renderer)
+        self.poll_commands(renderer)?;
+        self.poll_control(renderer)
     }
 
     fn should_exit(&self) -> bool {
@@ -233,15 +314,36 @@ impl IpcApp {
     }
 }
 
+fn write_rendezvous(path: &PathBuf, endpoints: &DaemonEndpoints) -> Result<(), Box<dyn Error>> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let data = serde_json::to_vec_pretty(endpoints)?;
+    fs::write(path, data)?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let bind = std::env::args()
-        .nth(1)
+    let mut arguments = std::env::args().skip(1);
+    let bind = arguments
+        .next()
         .map(|value| value.parse::<SocketAddr>())
         .transpose()?
         .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+    let rendezvous = PathBuf::from(
+        arguments
+            .next()
+            .unwrap_or_else(|| ".dev/agent-renderer-daemon.json".to_owned()),
+    );
     let renderer = pollster::block_on(WgpuRenderer::new())?;
-    let (app, address) = IpcApp::new(bind)?;
-    println!("READY {address}");
+    let (app, endpoints) = IpcApp::new(bind)?;
+    write_rendezvous(&rendezvous, &endpoints)?;
+    println!("READY {} {}", endpoints.app, endpoints.control);
     std::io::stdout().flush()?;
-    run_viewport(renderer, app, false)
+    let result = run_viewport(renderer, app, false);
+    let _ = fs::remove_file(&rendezvous);
+    result
 }
