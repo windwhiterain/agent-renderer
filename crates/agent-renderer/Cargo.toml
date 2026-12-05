@@ -1,0 +1,21 @@
+[package]
+name = "agent-renderer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Scene-independent realtime and still rendering for three-dimensional editor GUIs"
+
+[dependencies]
+agent-renderer-core = { workspace = true }
+agent-renderer-wgpu = { workspace = true }
+
+[dev-dependencies]
+wgpu = { workspace = true }
+winit = { workspace = true }
+glam = { workspace = true }
+pollster = { workspace = true }
+
+[lib]
+doctest = false

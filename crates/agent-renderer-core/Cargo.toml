@@ -1,0 +1,14 @@
+[package]
+name = "agent-renderer-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Scene-independent render graph and resource types for editor GUIs"
+
+[dependencies]
+thiserror = { workspace = true }
+
+[lib]
+doctest = false

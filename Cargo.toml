@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/agent-renderer-core", "crates/agent-renderer-wgpu", "crates/agent-renderer"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+authors = ["agent-renderer contributors"]
+
+[workspace.dependencies]
+agent-renderer-core = { path = "crates/agent-renderer-core" }
+agent-renderer-wgpu = { path = "crates/agent-renderer-wgpu" }
+thiserror = "2"
+wgpu = "30"
+png = "0.17"
+winit = "0.30"
+glam = "0.30"
+pollster = "0.4"

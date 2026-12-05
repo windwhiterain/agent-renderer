@@ -1,0 +1,17 @@
+[package]
+name = "agent-renderer-wgpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Persistent wgpu realtime and still backend for agent-renderer"
+
+[dependencies]
+agent-renderer-core = { workspace = true }
+png = { workspace = true }
+thiserror = { workspace = true }
+wgpu = { workspace = true }
+
+[lib]
+doctest = false
