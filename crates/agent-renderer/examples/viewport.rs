@@ -33,8 +33,7 @@ impl Viewport {
     fn new(renderer: WgpuRenderer, smoke: bool) -> Result<Self, Box<dyn Error>> {
         let width = 960;
         let height = 720;
-        let mut resources = common::resources(width, height, &[]);
-        common::update_camera(&mut resources, 0.72, 0.42, 5.2, width, height);
+        let resources = common::resources(width, height);
         Ok(Self {
             renderer,
             window: None,
@@ -70,14 +69,6 @@ impl Viewport {
             height,
             agent_renderer::TextureFormat::Depth32Float,
             agent_renderer::TextureUsage::RENDER_ATTACHMENT,
-        );
-        common::update_camera(
-            &mut self.resources,
-            self.yaw,
-            self.pitch,
-            self.distance,
-            width,
-            height,
         );
         Ok(())
     }
@@ -124,14 +115,9 @@ impl Viewport {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        common::update_camera(
-            &mut self.resources,
-            self.yaw,
-            self.pitch,
-            self.distance,
-            self.width,
-            self.height,
-        );
+        let camera =
+            common::camera_bytes(self.yaw, self.pitch, self.distance, self.width, self.height);
+        self.renderer.update_uniform(common::UNIFORM, &camera)?;
         self.renderer.render_surface(
             &self.graph,
             &self.resources,
@@ -176,6 +162,7 @@ impl ApplicationHandler for Viewport {
             self.config = Some(config);
             self.window = Some(window);
             self.resize(size.width, size.height)?;
+            self.renderer.prepare(&self.resources)?;
             if let Some(window) = self.window.as_ref() {
                 window.request_redraw();
             }

@@ -9,11 +9,13 @@ pub struct CachedPipeline {
     pub pipeline: wgpu::RenderPipeline,
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub vertex_stride: u64,
+    pub generation: u64,
 }
 
 pub struct PipelineCache {
     modules: HashMap<String, wgpu::ShaderModule>,
     pipelines: HashMap<(PipelineId, wgpu::TextureFormat), (PipelineSpec, CachedPipeline)>,
+    next_generation: u64,
 }
 
 impl PipelineCache {
@@ -21,6 +23,7 @@ impl PipelineCache {
         Self {
             modules: HashMap::new(),
             pipelines: HashMap::new(),
+            next_generation: 1,
         }
     }
 
@@ -37,7 +40,9 @@ impl PipelineCache {
                 return Ok(pipeline.clone());
             }
         }
-        let pipeline = self.create(device, id, spec, format)?;
+        let mut pipeline = self.create(device, id, spec, format)?;
+        pipeline.generation = self.next_generation;
+        self.next_generation = self.next_generation.saturating_add(1);
         self.pipelines.insert(key, (spec.clone(), pipeline.clone()));
         Ok(pipeline)
     }
@@ -134,6 +139,7 @@ impl PipelineCache {
             pipeline,
             bind_group_layout,
             vertex_stride: stride,
+            generation: 0,
         })
     }
 

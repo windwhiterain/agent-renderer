@@ -57,10 +57,10 @@ pub fn graph() -> Graph {
     }
 }
 
-pub fn resources(width: u32, height: u32, uniform: &[u8]) -> Resources {
+pub fn resources(width: u32, height: u32) -> Resources {
     let mut resources = Resources::default();
     resources.insert_buffer(VERTICES, cube_bytes(), BufferUsage::VERTEX);
-    resources.insert_buffer(UNIFORM, uniform.to_vec(), BufferUsage::UNIFORM);
+    resources.insert_buffer(UNIFORM, vec![0; 64], BufferUsage::UNIFORM);
     resources.insert_texture(
         DEPTH,
         width,
@@ -97,14 +97,7 @@ pub fn resources(width: u32, height: u32, uniform: &[u8]) -> Resources {
     resources
 }
 
-pub fn update_camera(
-    resources: &mut Resources,
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    width: u32,
-    height: u32,
-) {
+pub fn camera_bytes(yaw: f32, pitch: f32, distance: f32, width: u32, height: u32) -> [u8; 64] {
     let aspect = width as f32 / height as f32;
     let eye = Vec3::new(
         distance * yaw.sin() * pitch.cos(),
@@ -114,11 +107,11 @@ pub fn update_camera(
     let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
     let projection = Mat4::perspective_rh(std::f32::consts::FRAC_PI_4, aspect, 0.1, 100.0);
     let matrix = projection * view;
-    let mut bytes = Vec::with_capacity(64);
-    for value in matrix.to_cols_array() {
-        bytes.extend_from_slice(&value.to_le_bytes());
+    let mut bytes = [0; 64];
+    for (chunk, value) in bytes.chunks_exact_mut(4).zip(matrix.to_cols_array()) {
+        chunk.copy_from_slice(&value.to_le_bytes());
     }
-    resources.insert_buffer(UNIFORM, bytes, BufferUsage::UNIFORM);
+    bytes
 }
 
 fn cube_bytes() -> Vec<u8> {

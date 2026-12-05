@@ -18,12 +18,20 @@ The graph contract is informed by `windwhiterain/whiting` at `d3cbb8669386c9bc73
 - An offscreen path that renders the same graph and returns PNG bytes.
 - A realtime viewport example and a still-image example.
 
+## Cache lifetime
+
+- GPU buffers, textures, pipelines, and bind groups are process-local and die with the `wgpu::Device`.
+- The renderer keeps those objects alive across frames and reuses them until their graph or resource version changes.
+- Bind groups are keyed by pipeline generation and uniform buffer, so pipeline changes invalidate them without rebuilding them every frame.
+- A disk cache may persist only backend/driver-specific pipeline compilation data. It must be keyed by backend, adapter, driver, and wgpu version, and a miss or invalid blob is a normal fallback.
+
 ## Non-goals
 
 - No scene schema or scene compiler.
 - No shadow maps, PBR, or default post-processing.
 - No Cycles integration.
 - No RPC control plane in the first milestone.
+- No disk pipeline cache in the first milestone.
 
 ## Verification
 
@@ -38,3 +46,4 @@ Observed on 2026-12-05:
 - Still PNG: `800x600`, `20669` bytes, SHA-256 `272278344e1aff5f6427c4014205b3e90ae6711737d9288768eeb64023944d0c`, with non-uniform pixel content.
 - Realtime: one real winit frame at `1680x1260` on `NVIDIA GeForce RTX 3060 Laptop GPU`.
 - No `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, or `unimplemented!` calls in `crates/`.
+- After the uniform/bind-group optimization, the still PNG remained byte-identical: `800x600`, `20669` bytes, the same SHA-256, and the realtime smoke frame still rendered on the RTX 3060.

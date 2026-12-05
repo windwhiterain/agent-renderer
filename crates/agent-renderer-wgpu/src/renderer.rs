@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 
 use agent_renderer_core::{
-    BufferId, DrawPass, Graph, IndexFormat, LoadOp, Pass, RenderError, Resources, Target, TextureId,
+    BufferId, DrawPass, Graph, IndexFormat, LoadOp, Pass, PipelineId, RenderError, Resources,
+    Target, TextureId,
 };
 
 use crate::cache::{CachedBuffer, CachedTexture, sync_buffers, sync_textures, texture_format};
@@ -25,6 +26,7 @@ pub struct WgpuRenderer {
     buffers: HashMap<BufferId, CachedBuffer>,
     textures: HashMap<TextureId, CachedTexture>,
     pipelines: PipelineCache,
+    bind_groups: HashMap<(PipelineId, u64, BufferId), wgpu::BindGroup>,
 }
 
 impl WgpuRenderer {
@@ -58,6 +60,7 @@ impl WgpuRenderer {
             buffers: HashMap::new(),
             textures: HashMap::new(),
             pipelines: PipelineCache::new(),
+            bind_groups: HashMap::new(),
         })
     }
 
@@ -75,6 +78,27 @@ impl WgpuRenderer {
 
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+
+    /// Creates or updates GPU resources after a structural resource change.
+    pub fn prepare(&mut self, resources: &Resources) -> Result<(), RenderError> {
+        self.sync_resources(resources)
+    }
+
+    /// Updates a persistent uniform buffer without allocating or replacing it.
+    pub fn update_uniform(&mut self, id: BufferId, bytes: &[u8]) -> Result<(), RenderError> {
+        let buffer = self.buffers.get(&id).ok_or(RenderError::MissingResource {
+            kind: "uniform buffer",
+            id: id.0,
+        })?;
+        if bytes.len() as u64 > buffer.buffer.size() {
+            return Err(RenderError::IncompatibleResource {
+                kind: "uniform buffer",
+                id: id.0,
+            });
+        }
+        self.queue.write_buffer(&buffer.buffer, 0, bytes);
+        Ok(())
     }
 
     /// Renders a graph into a realtime target without reading pixels back.
@@ -331,18 +355,32 @@ impl WgpuRenderer {
                 kind: "uniform buffer",
                 id: draw.uniform.0,
             })?;
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("agent-renderer draw bind group"),
-            layout: &cached.bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &uniform.buffer,
-                    offset: 0,
-                    size: None,
-                }),
-            }],
-        });
+        let uniform_buffer = uniform.buffer.clone();
+        let bind_group_key = (draw.pipeline, cached.generation, draw.uniform);
+        let bind_group = if let Some(bind_group) = self.bind_groups.get(&bind_group_key) {
+            bind_group.clone()
+        } else {
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("agent-renderer draw bind group"),
+                layout: &cached.bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &uniform_buffer,
+                        offset: 0,
+                        size: None,
+                    }),
+                }],
+            });
+            self.bind_groups
+                .retain(|(pipeline, generation, buffer), _| {
+                    *pipeline != draw.pipeline
+                        || *buffer != draw.uniform
+                        || *generation == cached.generation
+                });
+            self.bind_groups.insert(bind_group_key, bind_group.clone());
+            bind_group
+        };
         let color_attachment = wgpu::RenderPassColorAttachment {
             view: &target_view,
             depth_slice: None,
