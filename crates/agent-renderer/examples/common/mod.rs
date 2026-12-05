@@ -1,13 +1,16 @@
 use agent_renderer::{
-    BlendMode, BufferId, BufferUsage, CompareFunction, DepthState, DrawPass, Graph, LoadOp,
-    PipelineId, PipelineSpec, PrimitiveTopology, Resources, Target, TextureFormat, TextureId,
-    TextureUsage, VertexAttribute, VertexFormat,
+    BindGroupBinding, BindGroupLayoutEntry, BindGroupLayoutSpec, BlendMode, BufferId, BufferUsage,
+    ColorAttachment, CompareFunction, DepthAttachment, DepthState, DrawPass, Graph, LoadOp,
+    PipelineId, PipelineSpec, PrimitiveTopology, Resources, ShaderStages, Target, TextureFormat,
+    TextureId, TextureUsage, UniformBinding, VertexAttribute, VertexBufferBinding,
+    VertexBufferLayoutSpec, VertexFormat, VertexStepMode,
 };
 use glam::{Mat4, Vec3};
 
 pub const VERTICES: BufferId = BufferId::new(1);
 pub const UNIFORM: BufferId = BufferId::new(2);
 pub const DEPTH: TextureId = TextureId::new(3);
+pub const AUX_COLOR: TextureId = TextureId::new(4);
 pub const PIPELINE: PipelineId = PipelineId::new(1);
 
 const VERTEX_SHADER: &str = r#"
@@ -15,15 +18,20 @@ struct Camera {
     view_projection: mat4x4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(3) var<uniform> camera: Camera;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec3<f32>,
 };
 
+struct FragmentOutput {
+    @location(0) color: vec4<f32>,
+    @location(1) auxiliary: vec4<f32>,
+};
+
 @vertex
-fn vs_main(
+fn vertex_main(
     @location(0) position: vec3<f32>,
     @location(1) color: vec3<f32>,
 ) -> VertexOutput {
@@ -34,8 +42,11 @@ fn vs_main(
 }
 
 @fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(input.color, 1.0);
+fn fragment_main(input: VertexOutput) -> FragmentOutput {
+    var output: FragmentOutput;
+    output.color = vec4<f32>(input.color, 1.0);
+    output.auxiliary = vec4<f32>(input.position.xy, 0.0, 1.0);
+    return output;
 }
 "#;
 
@@ -43,16 +54,41 @@ pub fn graph() -> Graph {
     Graph {
         passes: vec![agent_renderer::Pass::Draw(DrawPass {
             pipeline: PIPELINE,
-            vertices: VERTICES,
-            indices: None,
-            instances: None,
-            uniform: UNIFORM,
-            target: Target::Surface,
-            depth: Some(DEPTH),
+            vertex_buffers: vec![VertexBufferBinding {
+                slot: 0,
+                buffer: VERTICES,
+            }],
+            index: None,
+            bind_groups: vec![
+                BindGroupBinding { entries: vec![] },
+                BindGroupBinding {
+                    entries: vec![UniformBinding {
+                        binding: 3,
+                        buffer: UNIFORM,
+                        offset: 0,
+                        size: None,
+                    }],
+                },
+            ],
+            color_targets: vec![
+                ColorAttachment {
+                    target: Target::Surface,
+                    load: LoadOp::Clear,
+                    clear_value: [0.035, 0.045, 0.065, 1.0],
+                },
+                ColorAttachment {
+                    target: Target::Texture(AUX_COLOR),
+                    load: LoadOp::Clear,
+                    clear_value: [0.0, 0.0, 0.0, 1.0],
+                },
+            ],
+            depth: Some(DepthAttachment {
+                target: DEPTH,
+                load: LoadOp::Clear,
+                clear_value: 1.0,
+            }),
+            vertex_count: 36,
             instance_count: 1,
-            clear_color: [0.035, 0.045, 0.065, 1.0],
-            color_load: LoadOp::Clear,
-            depth_load: LoadOp::Clear,
         })],
     }
 }
@@ -68,21 +104,44 @@ pub fn resources(width: u32, height: u32) -> Resources {
         TextureFormat::Depth32Float,
         TextureUsage::RENDER_ATTACHMENT,
     );
+    resources.insert_texture(
+        AUX_COLOR,
+        width,
+        height,
+        TextureFormat::Rgba8UnormSrgb,
+        TextureUsage::RENDER_ATTACHMENT,
+    );
     resources.insert_pipeline(
         PIPELINE,
         PipelineSpec {
             vertex_shader: VERTEX_SHADER.to_owned(),
             fragment_shader: VERTEX_SHADER.to_owned(),
-            vertex_attributes: vec![
-                VertexAttribute {
-                    location: 0,
-                    format: VertexFormat::Float32x3,
-                    offset: 0,
-                },
-                VertexAttribute {
-                    location: 1,
-                    format: VertexFormat::Float32x3,
-                    offset: 12,
+            vertex_entry_point: "vertex_main".to_owned(),
+            fragment_entry_point: "fragment_main".to_owned(),
+            vertex_buffer_layouts: vec![VertexBufferLayoutSpec {
+                array_stride: 24,
+                step_mode: VertexStepMode::Vertex,
+                attributes: vec![
+                    VertexAttribute {
+                        location: 0,
+                        format: VertexFormat::Float32x3,
+                        offset: 0,
+                    },
+                    VertexAttribute {
+                        location: 1,
+                        format: VertexFormat::Float32x3,
+                        offset: 12,
+                    },
+                ],
+            }],
+            bind_group_layouts: vec![
+                BindGroupLayoutSpec { entries: vec![] },
+                BindGroupLayoutSpec {
+                    entries: vec![BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: ShaderStages::VERTEX_FRAGMENT,
+                        min_binding_size: None,
+                    }],
                 },
             ],
             topology: PrimitiveTopology::TriangleList,
@@ -90,8 +149,7 @@ pub fn resources(width: u32, height: u32) -> Resources {
                 write_enabled: true,
                 compare: CompareFunction::LessEqual,
             }),
-            blend: BlendMode::Opaque,
-            sample_count: 1,
+            color_target_blends: vec![BlendMode::Opaque, BlendMode::Opaque],
         },
     );
     resources

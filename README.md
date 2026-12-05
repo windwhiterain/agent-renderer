@@ -32,3 +32,5 @@ The daemon owns the winit window, surface, `WgpuRenderer`, and GPU caches. The c
 The viewport example renders a coloured cube with orbit and wheel camera controls. The still example renders the same graph offscreen and writes PNG bytes.
 
 Structural resources are prepared with `WgpuRenderer::prepare`. Per-frame uniform data is written in place with `WgpuRenderer::update_uniform`, so the realtime path does not allocate or replace buffers each frame. GPU objects live only as long as their `WgpuRenderer` process; only backend-specific pipeline compilation data can optionally be persisted to disk.
+
+The graph names vertex buffer slots, bind group layouts, uniform bindings, shader entry points, colour attachments, and depth attachments explicitly. The current backend supports single-sample raster draw and clear passes with uniform-buffer bind groups; it does not pretend to support storage buffers, sampled textures, or compute passes.

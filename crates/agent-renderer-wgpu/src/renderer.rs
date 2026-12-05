@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::sync::mpsc;
 
 use agent_renderer_core::{
-    BufferId, DrawPass, Graph, IndexFormat, LoadOp, Pass, PipelineId, RenderError, Resources,
-    Target, TextureId,
+    BufferId, ColorAttachment, DepthAttachment, DrawPass, Graph, IndexFormat, LoadOp, Pass,
+    PipelineId, RenderError, Resources, Target, TextureId, UniformBinding,
 };
 
 use crate::cache::{CachedBuffer, CachedTexture, sync_buffers, sync_textures, texture_format};
@@ -17,6 +18,23 @@ pub struct SurfaceTarget<'a> {
     pub height: u32,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct UniformKey {
+    binding: u32,
+    buffer: BufferId,
+    version: u64,
+    offset: u64,
+    size: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct BindGroupKey {
+    pipeline: PipelineId,
+    generation: u64,
+    index: usize,
+    entries: Vec<UniformKey>,
+}
+
 /// A persistent wgpu renderer. GPU resources are retained until their CPU version changes.
 pub struct WgpuRenderer {
     instance: wgpu::Instance,
@@ -26,7 +44,7 @@ pub struct WgpuRenderer {
     buffers: HashMap<BufferId, CachedBuffer>,
     textures: HashMap<TextureId, CachedTexture>,
     pipelines: PipelineCache,
-    bind_groups: HashMap<(PipelineId, u64, BufferId), wgpu::BindGroup>,
+    bind_groups: HashMap<BindGroupKey, wgpu::BindGroup>,
 }
 
 impl WgpuRenderer {
@@ -119,47 +137,15 @@ impl WgpuRenderer {
         for pass in &graph.passes {
             match pass {
                 Pass::Clear {
-                    target: output,
+                    color_targets,
                     depth,
-                    color,
-                    depth_value,
-                } => {
-                    let view = self.color_view(*output, target)?;
-                    let depth_view = self.depth_view(*depth, target)?;
-                    let color_attachment = wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: f64::from(color[0]),
-                                g: f64::from(color[1]),
-                                b: f64::from(color[2]),
-                                a: f64::from(color[3]),
-                            }),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    };
-                    let depth_attachment =
-                        depth_view
-                            .as_ref()
-                            .map(|view| wgpu::RenderPassDepthStencilAttachment {
-                                view,
-                                depth_ops: Some(wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(*depth_value),
-                                    store: wgpu::StoreOp::Store,
-                                }),
-                                stencil_ops: None,
-                            });
-                    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("agent-renderer clear"),
-                        color_attachments: &[Some(color_attachment)],
-                        depth_stencil_attachment: depth_attachment,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    }));
-                }
+                } => self.clear_pass(
+                    &mut encoder,
+                    color_targets,
+                    depth.as_ref(),
+                    resources,
+                    target,
+                )?,
                 Pass::Draw(draw) => self.draw_pass(&mut encoder, draw, resources, target)?,
             }
         }
@@ -277,58 +263,91 @@ impl WgpuRenderer {
         sync_textures(&self.device, resources, &mut self.textures)
     }
 
-    fn color_view(
-        &self,
-        target: Target,
-        output: &SurfaceTarget<'_>,
-    ) -> Result<wgpu::TextureView, RenderError> {
-        match target {
-            Target::Surface => Ok(output.view.clone()),
-            Target::Texture(id) => self
-                .textures
-                .get(&id)
-                .map(|entry| entry.view.clone())
-                .ok_or(RenderError::MissingResource {
-                    kind: "colour target",
-                    id: id.0,
-                }),
-        }
-    }
-
-    fn color_format(
+    fn resolve_color(
         &self,
         target: Target,
         output: &SurfaceTarget<'_>,
         resources: &Resources,
-    ) -> Result<wgpu::TextureFormat, RenderError> {
+    ) -> Result<(wgpu::TextureView, wgpu::TextureFormat), RenderError> {
         match target {
-            Target::Surface => Ok(output.format),
-            Target::Texture(id) => Ok(texture_format(resources.texture(id)?.format)),
+            Target::Surface => Ok((output.view.clone(), output.format)),
+            Target::Texture(id) => {
+                let entry = self.textures.get(&id).ok_or(RenderError::MissingResource {
+                    kind: "colour target",
+                    id: id.0,
+                })?;
+                Ok((
+                    entry.view.clone(),
+                    texture_format(resources.texture(id)?.format),
+                ))
+            }
         }
     }
 
-    fn depth_view(
+    fn resolve_depth(
         &self,
-        depth: Option<TextureId>,
-        output: &SurfaceTarget<'_>,
-    ) -> Result<Option<wgpu::TextureView>, RenderError> {
-        let Some(id) = depth else {
-            return Ok(None);
-        };
-        let entry = self.textures.get(&id).ok_or(RenderError::MissingResource {
-            kind: "depth target",
-            id: id.0,
-        })?;
-        if entry.texture.width() != output.width
-            || entry.texture.height() != output.height
-            || entry.texture.format() != wgpu::TextureFormat::Depth32Float
-        {
-            return Err(RenderError::IncompatibleResource {
+        depth: &DepthAttachment,
+    ) -> Result<(wgpu::TextureView, wgpu::TextureFormat), RenderError> {
+        let entry = self
+            .textures
+            .get(&depth.target)
+            .ok_or(RenderError::MissingResource {
                 kind: "depth target",
-                id: id.0,
-            });
-        }
-        Ok(Some(entry.view.clone()))
+                id: depth.target.0,
+            })?;
+        Ok((entry.view.clone(), entry.texture.format()))
+    }
+
+    fn clear_pass(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_targets: &[ColorAttachment],
+        depth: Option<&DepthAttachment>,
+        resources: &Resources,
+        output: &SurfaceTarget<'_>,
+    ) -> Result<(), RenderError> {
+        let resolved = color_targets
+            .iter()
+            .map(|attachment| self.resolve_color(attachment.target, output, resources))
+            .collect::<Result<Vec<_>, _>>()?;
+        let color_attachments = resolved
+            .iter()
+            .zip(color_targets)
+            .map(|((view, _), attachment)| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: load_color(attachment.load, attachment.clear_value),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })
+            })
+            .collect::<Vec<_>>();
+        let resolved_depth = depth
+            .map(|attachment| self.resolve_depth(attachment))
+            .transpose()?;
+        let depth_attachment = match (resolved_depth.as_ref(), depth) {
+            (Some((view, _)), Some(attachment)) => Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: load_depth(attachment.load, attachment.clear_value),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            _ => None,
+        };
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("agent-renderer clear"),
+            color_attachments: &color_attachments,
+            depth_stencil_attachment: depth_attachment,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        }));
+        Ok(())
     }
 
     fn draw_pass(
@@ -338,100 +357,79 @@ impl WgpuRenderer {
         resources: &Resources,
         output: &SurfaceTarget<'_>,
     ) -> Result<(), RenderError> {
-        let target_view = self.color_view(draw.target, output)?;
-        let target_format = self.color_format(draw.target, output, resources)?;
-        let depth_view = self.depth_view(draw.depth, output)?;
+        let resolved_color = draw
+            .color_targets
+            .iter()
+            .map(|attachment| self.resolve_color(attachment.target, output, resources))
+            .collect::<Result<Vec<_>, _>>()?;
+        let color_formats = resolved_color
+            .iter()
+            .map(|(_, format)| *format)
+            .collect::<Vec<_>>();
+        let resolved_depth = draw
+            .depth
+            .as_ref()
+            .map(|attachment| self.resolve_depth(attachment))
+            .transpose()?;
+        let depth_format = resolved_depth.as_ref().map(|(_, format)| *format);
         let pipeline_spec = resources.pipeline(draw.pipeline)?;
         let cached = self.pipelines.get_or_create(
             &self.device,
             draw.pipeline,
             pipeline_spec,
-            target_format,
+            &color_formats,
+            depth_format,
         )?;
-        let uniform = self
-            .buffers
-            .get(&draw.uniform)
-            .ok_or(RenderError::MissingResource {
-                kind: "uniform buffer",
-                id: draw.uniform.0,
-            })?;
-        let uniform_buffer = uniform.buffer.clone();
-        let bind_group_key = (draw.pipeline, cached.generation, draw.uniform);
-        let bind_group = if let Some(bind_group) = self.bind_groups.get(&bind_group_key) {
-            bind_group.clone()
-        } else {
-            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("agent-renderer draw bind group"),
-                layout: &cached.bind_group_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &uniform_buffer,
-                        offset: 0,
-                        size: None,
-                    }),
-                }],
-            });
-            self.bind_groups
-                .retain(|(pipeline, generation, buffer), _| {
-                    *pipeline != draw.pipeline
-                        || *buffer != draw.uniform
-                        || *generation == cached.generation
-                });
-            self.bind_groups.insert(bind_group_key, bind_group.clone());
-            bind_group
-        };
-        let color_attachment = wgpu::RenderPassColorAttachment {
-            view: &target_view,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: load_color(draw.color_load, draw.clear_color),
-                store: wgpu::StoreOp::Store,
-            },
-        };
-        let depth_attachment =
-            depth_view
-                .as_ref()
-                .map(|view| wgpu::RenderPassDepthStencilAttachment {
+        let bind_groups = self.resolve_bind_groups(draw, &cached)?;
+        let color_attachments = resolved_color
+            .iter()
+            .zip(&draw.color_targets)
+            .map(|((view, _), attachment)| {
+                Some(wgpu::RenderPassColorAttachment {
                     view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: load_depth(draw.depth_load),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: load_color(attachment.load, attachment.clear_value),
                         store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                });
+                    },
+                })
+            })
+            .collect::<Vec<_>>();
+        let depth_attachment = match (resolved_depth.as_ref(), draw.depth.as_ref()) {
+            (Some((view, _)), Some(attachment)) => Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: load_depth(attachment.load, attachment.clear_value),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            _ => None,
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("agent-renderer draw"),
-            color_attachments: &[Some(color_attachment)],
+            color_attachments: &color_attachments,
             depth_stencil_attachment: depth_attachment,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
         pass.set_pipeline(&cached.pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        let vertices = self
-            .buffers
-            .get(&draw.vertices)
-            .ok_or(RenderError::MissingResource {
-                kind: "vertex buffer",
-                id: draw.vertices.0,
-            })?;
-        pass.set_vertex_buffer(0, vertices.buffer.slice(..));
-        let instance_count = if draw.instances.is_some() {
-            if let Some(id) = draw.instances {
-                let instances = self.buffers.get(&id).ok_or(RenderError::MissingResource {
-                    kind: "instance buffer",
-                    id: id.0,
+        for (index, bind_group) in bind_groups.iter().enumerate() {
+            pass.set_bind_group(index as u32, bind_group, &[]);
+        }
+        for binding in &draw.vertex_buffers {
+            let buffer = self
+                .buffers
+                .get(&binding.buffer)
+                .ok_or(RenderError::MissingResource {
+                    kind: "vertex buffer",
+                    id: binding.buffer.0,
                 })?;
-                pass.set_vertex_buffer(1, instances.buffer.slice(..));
-            }
-            draw.instance_count
-        } else {
-            1
-        };
-        if let Some(indices) = draw.indices {
+            pass.set_vertex_buffer(binding.slot, buffer.buffer.slice(..));
+        }
+        if let Some(indices) = draw.index {
             let index_buffer =
                 self.buffers
                     .get(&indices.buffer)
@@ -440,21 +438,106 @@ impl WgpuRenderer {
                         id: indices.buffer.0,
                     })?;
             pass.set_index_buffer(index_buffer.buffer.slice(..), index_format(indices.format));
-            let width = match indices.format {
-                IndexFormat::Uint16 => 2,
-                IndexFormat::Uint32 => 4,
-            };
-            let count = index_buffer.buffer.size() / width;
-            if count > 0 {
-                pass.draw_indexed(0..count as u32, 0, 0..instance_count);
+            if indices.count > 0 {
+                pass.draw_indexed(0..indices.count, 0, 0..draw.instance_count);
             }
-        } else {
-            let count = vertices.buffer.size() / u64::from(cached.vertex_stride);
-            if count > 0 {
-                pass.draw(0..count as u32, 0..instance_count);
-            }
+        } else if draw.vertex_count > 0 {
+            pass.draw(0..draw.vertex_count, 0..draw.instance_count);
         }
         Ok(())
+    }
+
+    fn resolve_bind_groups(
+        &mut self,
+        draw: &DrawPass,
+        pipeline: &crate::pipeline::CachedPipeline,
+    ) -> Result<Vec<wgpu::BindGroup>, RenderError> {
+        let mut groups = Vec::with_capacity(draw.bind_groups.len());
+        for (index, group) in draw.bind_groups.iter().enumerate() {
+            let layout = pipeline.bind_group_layouts.get(index).ok_or_else(|| {
+                RenderError::InvalidGraph(format!("pipeline has no bind group layout {index}"))
+            })?;
+            let entries = group
+                .entries
+                .iter()
+                .map(|entry| self.uniform_key(entry))
+                .collect::<Result<Vec<_>, _>>()?;
+            let key = BindGroupKey {
+                pipeline: draw.pipeline,
+                generation: pipeline.generation,
+                index,
+                entries,
+            };
+            let bind_group = if let Some(bind_group) = self.bind_groups.get(&key) {
+                bind_group.clone()
+            } else {
+                let bind_group = self.create_bind_group(draw, index, group, layout)?;
+                self.bind_groups.retain(|existing, _| {
+                    existing.pipeline != draw.pipeline
+                        || existing.index != index
+                        || existing.entries == key.entries
+                });
+                self.bind_groups.insert(key, bind_group.clone());
+                bind_group
+            };
+            groups.push(bind_group);
+        }
+        Ok(groups)
+    }
+
+    fn uniform_key(&self, entry: &UniformBinding) -> Result<UniformKey, RenderError> {
+        let buffer = self
+            .buffers
+            .get(&entry.buffer)
+            .ok_or(RenderError::MissingResource {
+                kind: "uniform buffer",
+                id: entry.buffer.0,
+            })?;
+        Ok(UniformKey {
+            binding: entry.binding,
+            buffer: entry.buffer,
+            version: buffer.version,
+            offset: entry.offset,
+            size: entry.size,
+        })
+    }
+
+    fn create_bind_group(
+        &self,
+        draw: &DrawPass,
+        index: usize,
+        group: &agent_renderer_core::BindGroupBinding,
+        layout: &wgpu::BindGroupLayout,
+    ) -> Result<wgpu::BindGroup, RenderError> {
+        let entries = group
+            .entries
+            .iter()
+            .map(|entry| {
+                let buffer =
+                    self.buffers
+                        .get(&entry.buffer)
+                        .ok_or(RenderError::MissingResource {
+                            kind: "uniform buffer",
+                            id: entry.buffer.0,
+                        })?;
+                Ok(wgpu::BindGroupEntry {
+                    binding: entry.binding,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &buffer.buffer,
+                        offset: entry.offset,
+                        size: entry.size.and_then(NonZeroU64::new),
+                    }),
+                })
+            })
+            .collect::<Result<Vec<_>, RenderError>>()?;
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!(
+                "agent-renderer pipeline {} bind group {index}",
+                draw.pipeline.0
+            )),
+            layout,
+            entries: &entries,
+        }))
     }
 }
 
@@ -479,9 +562,9 @@ fn load_color(load: LoadOp, color: [f32; 4]) -> wgpu::LoadOp<wgpu::Color> {
     }
 }
 
-fn load_depth(load: LoadOp) -> wgpu::LoadOp<f32> {
+fn load_depth(load: LoadOp, depth: f32) -> wgpu::LoadOp<f32> {
     match load {
-        LoadOp::Clear => wgpu::LoadOp::Clear(1.0),
+        LoadOp::Clear => wgpu::LoadOp::Clear(depth),
         LoadOp::Load => wgpu::LoadOp::Load,
     }
 }

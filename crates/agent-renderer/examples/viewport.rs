@@ -49,13 +49,7 @@ impl ViewportApp for DemoApp {
     fn on_resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
         self.width = width;
         self.height = height;
-        self.resources.insert_texture(
-            common::DEPTH,
-            width,
-            height,
-            agent_renderer::TextureFormat::Depth32Float,
-            agent_renderer::TextureUsage::RENDER_ATTACHMENT,
-        );
+        self.resources = common::resources(width, height);
         Ok(())
     }
 

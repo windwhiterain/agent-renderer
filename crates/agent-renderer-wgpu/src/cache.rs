@@ -27,9 +27,6 @@ pub fn buffer_usages(usage: BufferUsage) -> wgpu::BufferUsages {
     if usage.uniform {
         usages |= wgpu::BufferUsages::UNIFORM;
     }
-    if usage.storage {
-        usages |= wgpu::BufferUsages::STORAGE;
-    }
     if usage.copy_dst {
         usages |= wgpu::BufferUsages::COPY_DST;
     }
@@ -51,9 +48,6 @@ pub fn texture_usages(usage: TextureUsage) -> wgpu::TextureUsages {
     }
     if usage.copy_src {
         usages |= wgpu::TextureUsages::COPY_SRC;
-    }
-    if usage.texture_binding {
-        usages |= wgpu::TextureUsages::TEXTURE_BINDING;
     }
     usages
 }

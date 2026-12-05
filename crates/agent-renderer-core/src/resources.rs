@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-
 use std::collections::BTreeMap;
 
 use crate::RenderError;
@@ -11,7 +10,6 @@ pub struct BufferUsage {
     pub vertex: bool,
     pub index: bool,
     pub uniform: bool,
-    pub storage: bool,
     pub copy_dst: bool,
 }
 
@@ -20,28 +18,18 @@ impl BufferUsage {
         vertex: true,
         index: false,
         uniform: false,
-        storage: false,
         copy_dst: true,
     };
     pub const INDEX: Self = Self {
         vertex: false,
         index: true,
         uniform: false,
-        storage: false,
         copy_dst: true,
     };
     pub const UNIFORM: Self = Self {
         vertex: false,
         index: false,
         uniform: true,
-        storage: false,
-        copy_dst: true,
-    };
-    pub const STORAGE: Self = Self {
-        vertex: false,
-        index: false,
-        uniform: false,
-        storage: true,
         copy_dst: true,
     };
 }
@@ -54,7 +42,7 @@ pub struct BufferResource {
     pub version: u64,
 }
 
-/// The texture formats needed by an editor viewport and its offscreen still path.
+/// The texture formats supported by the current editor backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextureFormat {
     Rgba8Unorm,
@@ -73,24 +61,16 @@ impl TextureFormat {
 pub struct TextureUsage {
     pub render_attachment: bool,
     pub copy_src: bool,
-    pub texture_binding: bool,
 }
 
 impl TextureUsage {
     pub const RENDER_ATTACHMENT: Self = Self {
         render_attachment: true,
         copy_src: false,
-        texture_binding: false,
     };
     pub const STILL_OUTPUT: Self = Self {
         render_attachment: true,
         copy_src: true,
-        texture_binding: false,
-    };
-    pub const TEXTURE_BINDING: Self = Self {
-        render_attachment: false,
-        copy_src: false,
-        texture_binding: true,
     };
 }
 

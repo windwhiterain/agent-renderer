@@ -6,9 +6,11 @@ mod resources;
 
 pub use error::RenderError;
 pub use graph::{
-    BlendMode, BufferId, CompareFunction, DepthState, DrawPass, Graph, IndexBinding, IndexFormat,
-    LoadOp, Pass, PipelineId, PipelineSpec, PrimitiveTopology, Target, TextureId, VertexAttribute,
-    VertexFormat,
+    BindGroupBinding, BindGroupLayoutEntry, BindGroupLayoutSpec, BlendMode, BufferId,
+    ColorAttachment, CompareFunction, DepthAttachment, DepthState, DrawPass, Graph, IndexBinding,
+    IndexFormat, LoadOp, Pass, PipelineId, PipelineSpec, PrimitiveTopology, ShaderStages, Target,
+    TextureId, UniformBinding, VertexAttribute, VertexBufferBinding, VertexBufferLayoutSpec,
+    VertexFormat, VertexStepMode,
 };
 pub use resources::{
     BufferResource, BufferUsage, Resources, TextureFormat, TextureResource, TextureUsage,
