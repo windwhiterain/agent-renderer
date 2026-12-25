@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 
-use agent_renderer::{Graph, RenderError, Resources, WgpuRenderer};
+use agent_renderer::{Graph, RenderError, Resources, TextureId, WgpuRenderer};
 use agent_renderer_ipc::{
     Command, ControlCommand, ControlServer, InputEvent, PROTOCOL_VERSION, Response, write_message,
 };
@@ -31,6 +31,7 @@ struct IpcApp {
     resources: Resources,
     width: u32,
     height: u32,
+    pending_read: Option<(TextureId, u32, u32, u32, u32)>,
     exit: bool,
 }
 
@@ -57,6 +58,7 @@ impl IpcApp {
                 resources: Resources::default(),
                 width: 960,
                 height: 720,
+                pending_read: None,
                 exit: false,
             },
             endpoints,
@@ -158,6 +160,16 @@ impl IpcApp {
             Command::UpdateUniform { buffer, bytes } => renderer
                 .update_uniform(buffer, &bytes)
                 .map_err(|error| error.to_string()),
+            Command::ReadTexture {
+                texture,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                self.pending_read = Some((texture, x, y, width, height));
+                Ok(())
+            }
             Command::RenderStill { width, height } => {
                 let png = renderer
                     .render_png(&self.graph, &self.resources, width, height)
@@ -298,6 +310,26 @@ impl ViewportApp for IpcApp {
     ) -> Result<(), RenderError> {
         self.poll_commands(renderer)?;
         self.poll_control(renderer)
+    }
+
+    fn after_render(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), RenderError> {
+        let Some((texture, x, y, width, height)) = self.pending_read.take() else {
+            return Ok(());
+        };
+        let response = match renderer.read_texture(texture, x, y, width, height) {
+            Ok(bytes) => Response::Texels {
+                width,
+                height,
+                bytes,
+            },
+            Err(error) => Response::Error(error.to_string()),
+        };
+        self.send_response(&response).map_err(RenderError::Backend)
     }
 
     fn should_exit(&self) -> bool {

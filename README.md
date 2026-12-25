@@ -42,7 +42,7 @@ The graph describes rendering work, not a scene format:
 
 - ordered clear and draw passes;
 - explicit vertex buffer slots and layouts;
-- explicit bind group layouts and uniform bindings;
+- explicit bind group layouts and buffer bindings (uniform or storage);
 - explicit shader entry points;
 - multiple colour attachments;
 - depth attachments;
@@ -204,13 +204,13 @@ The `surface_target` is supplied by the GUI host. The renderer does not own inpu
 The first backend intentionally implements a focused editor-oriented subset:
 
 - single-sample raster clear and draw passes;
-- uniform-buffer bind groups;
+- uniform- and storage-buffer bind groups (read-only storage is visible to the vertex stage when the adapter has `VERTEX_STORAGE`);
 - multiple colour attachments;
 - `Depth32Float`;
 - RGBA8 colour targets;
 - explicit vertex, index, and instance data.
 
-It does not advertise unsupported storage buffers, sampled textures, compute passes, shadow maps, PBR, or a default post-processing stack. Those belong in explicit future graph features or in a separate offline renderer.
+It does not advertise sampled textures, compute passes, shadow maps, PBR, or a default post-processing stack. Those belong in explicit future graph features or in a separate offline renderer.
 
 ## Verification
 

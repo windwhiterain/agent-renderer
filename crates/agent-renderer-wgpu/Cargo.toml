@@ -13,5 +13,8 @@ png = { workspace = true }
 thiserror = { workspace = true }
 wgpu = { workspace = true }
 
+[dev-dependencies]
+pollster = { workspace = true }
+
 [lib]
 doctest = false

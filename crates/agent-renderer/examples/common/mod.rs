@@ -1,5 +1,6 @@
 use agent_renderer::{
-    BindGroupBinding, BindGroupLayoutEntry, BindGroupLayoutSpec, BlendMode, BufferId, BufferUsage,
+    BindGroupBinding, BindGroupLayoutEntry, BindGroupLayoutSpec, BlendMode, BufferBindingType,
+    BufferId, BufferUsage,
     ColorAttachment, CompareFunction, DepthAttachment, DepthState, DrawPass, Graph, LoadOp,
     PipelineId, PipelineSpec, PrimitiveTopology, Resources, ShaderStages, Target, TextureFormat,
     TextureId, TextureUsage, UniformBinding, VertexAttribute, VertexBufferBinding,
@@ -140,6 +141,7 @@ pub fn resources(width: u32, height: u32) -> Resources {
                     entries: vec![BindGroupLayoutEntry {
                         binding: 3,
                         visibility: ShaderStages::VERTEX_FRAGMENT,
+                        binding_type: BufferBindingType::Uniform,
                         min_binding_size: None,
                     }],
                 },

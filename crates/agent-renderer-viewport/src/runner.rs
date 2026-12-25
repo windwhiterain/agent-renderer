@@ -37,6 +37,16 @@ pub trait ViewportApp: Send {
         Ok(())
     }
 
+    /// Called after the graph has been rendered but before presentation.
+    fn after_render(
+        &mut self,
+        _renderer: &mut WgpuRenderer,
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), RenderError> {
+        Ok(())
+    }
+
     fn should_exit(&self) -> bool {
         false
     }
@@ -130,6 +140,8 @@ impl<App: ViewportApp> WindowApp<App> {
                 height: self.height,
             },
         )?;
+        self.app
+            .after_render(&mut self.renderer, self.width, self.height)?;
         self.renderer.queue().present(frame);
         if self.smoke || self.app.should_exit() {
             event_loop.exit();

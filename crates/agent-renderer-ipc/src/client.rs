@@ -1,7 +1,7 @@
 use std::net::{SocketAddr, TcpStream};
 
 use crate::protocol::{Command, InputEvent, ProtocolError, Response, read_message, write_message};
-use agent_renderer::{BufferId, Graph, Resources};
+use agent_renderer::{BufferId, Graph, Resources, TextureId};
 
 pub struct RendererClient {
     stream: TcpStream,
@@ -43,6 +43,37 @@ impl RendererClient {
                 bytes: bytes.to_vec(),
             },
         )
+    }
+
+    pub fn read_texture(
+        &mut self,
+        texture: TextureId,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, u32, Vec<u8>), ProtocolError> {
+        write_message(
+            &mut self.stream,
+            &Command::ReadTexture {
+                texture,
+                x,
+                y,
+                width,
+                height,
+            },
+        )?;
+        match self.response()? {
+            Response::Texels {
+                width,
+                height,
+                bytes,
+            } => Ok((width, height, bytes)),
+            Response::Error(message) => Err(ProtocolError::Remote(message)),
+            _ => Err(ProtocolError::Decode(
+                "unexpected texture-read response".into(),
+            )),
+        }
     }
 
     pub fn render_still(&mut self, width: u32, height: u32) -> Result<Vec<u8>, ProtocolError> {

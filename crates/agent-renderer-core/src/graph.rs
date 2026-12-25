@@ -142,11 +142,24 @@ impl ShaderStages {
     };
 }
 
-/// One uniform-buffer entry in a bind group layout.
+/// What kind of buffer a bind group layout entry describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BufferBindingType {
+    /// A uniform buffer (`var<uniform>` in WGSL).
+    Uniform,
+    /// A storage buffer (`var<storage, read>` or `var<storage, read_write>`).
+    /// A writable one visible to the vertex stage needs the backend's
+    /// vertex-writable-storage feature; a read-only one needs only the
+    /// vertex-storage downlevel flag.
+    Storage { read_only: bool },
+}
+
+/// One buffer entry in a bind group layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BindGroupLayoutEntry {
     pub binding: u32,
     pub visibility: ShaderStages,
+    pub binding_type: BufferBindingType,
     pub min_binding_size: Option<u64>,
 }
 
@@ -156,7 +169,9 @@ pub struct BindGroupLayoutSpec {
     pub entries: Vec<BindGroupLayoutEntry>,
 }
 
-/// One uniform buffer bound at an explicit binding and byte range.
+/// One buffer bound at an explicit binding and byte range. Whether it is a
+/// uniform or a storage buffer is declared by the matching
+/// [`BindGroupLayoutEntry::binding_type`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UniformBinding {
     pub binding: u32,
@@ -165,7 +180,7 @@ pub struct UniformBinding {
     pub size: Option<u64>,
 }
 
-/// The uniform buffers supplied to one bind group.
+/// The buffers supplied to one bind group.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BindGroupBinding {
     pub entries: Vec<UniformBinding>,
@@ -385,7 +400,7 @@ fn validate_vertex_buffers(
             )));
         }
         let buffer = resources.buffer(binding.buffer)?;
-        require_buffer(resources, binding.buffer, "vertex", false, true)?;
+        require_buffer(resources, binding.buffer, "vertex", false, true, false)?;
         let count = match layout.step_mode {
             VertexStepMode::Vertex => u64::from(draw.vertex_count),
             VertexStepMode::Instance => u64::from(draw.instance_count),
@@ -457,19 +472,39 @@ fn validate_bind_groups(
                 })?;
             if declared.min_binding_size == Some(0) || entry.size == Some(0) {
                 return Err(RenderError::InvalidGraph(
-                    "uniform binding sizes must be greater than zero".into(),
+                    "binding sizes must be greater than zero".into(),
                 ));
             }
+            match declared.binding_type {
+                BufferBindingType::Uniform => {
+                    require_buffer(resources, entry.buffer, "uniform", true, false, false)?;
+                }
+                BufferBindingType::Storage { .. } => {
+                    require_buffer(resources, entry.buffer, "storage", false, false, true)?;
+                }
+            }
             let buffer = resources.buffer(entry.buffer)?;
-            require_buffer(resources, entry.buffer, "uniform", true, false)?;
             let end = entry.offset.saturating_add(entry.size.unwrap_or(u64::MAX));
             if entry.offset >= buffer.bytes.len() as u64
                 || (entry.size.is_some() && end > buffer.bytes.len() as u64)
             {
                 return Err(RenderError::InvalidGraph(format!(
-                    "bind group {group_index} binding {} exceeds its uniform buffer",
+                    "bind group {group_index} binding {} exceeds its buffer",
                     entry.binding
                 )));
+            }
+            if let Some(minimum) = declared.min_binding_size {
+                let available = match entry.size {
+                    Some(size) => size,
+                    None => (buffer.bytes.len() as u64).saturating_sub(entry.offset),
+                };
+                if available < minimum {
+                    return Err(RenderError::InvalidGraph(format!(
+                        "bind group {group_index} binding {} is smaller than its declared minimum \
+                         {minimum}",
+                        entry.binding
+                    )));
+                }
             }
         }
     }
@@ -482,11 +517,110 @@ fn require_buffer(
     kind: &'static str,
     uniform: bool,
     vertex: bool,
+    storage: bool,
 ) -> Result<(), RenderError> {
     let buffer = resources.buffer(id)?;
-    let compatible = (!uniform || buffer.usage.uniform) && (!vertex || buffer.usage.vertex);
+    let compatible =
+        (!uniform || buffer.usage.uniform) && (!vertex || buffer.usage.vertex) && (!storage || buffer.usage.storage);
     if !compatible {
         return Err(RenderError::IncompatibleResource { kind, id: id.0 });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BufferUsage, RenderError, Resources};
+
+    fn pipeline_spec() -> PipelineSpec {
+        PipelineSpec {
+            vertex_shader: String::new(),
+            fragment_shader: String::new(),
+            vertex_entry_point: String::new(),
+            fragment_entry_point: String::new(),
+            vertex_buffer_layouts: Vec::new(),
+            bind_group_layouts: vec![BindGroupLayoutSpec {
+                entries: vec![BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX,
+                    binding_type: BufferBindingType::Storage { read_only: true },
+                    min_binding_size: Some(8),
+                }],
+            }],
+            topology: PrimitiveTopology::TriangleList,
+            depth: None,
+            color_target_blends: vec![BlendMode::Opaque],
+        }
+    }
+
+    fn storage_graph(buffer: BufferId) -> Graph {
+        Graph {
+            passes: vec![Pass::Draw(DrawPass {
+                pipeline: PipelineId::new(1),
+                vertex_buffers: Vec::new(),
+                index: None,
+                bind_groups: vec![BindGroupBinding {
+                    entries: vec![UniformBinding {
+                        binding: 0,
+                        buffer,
+                        offset: 0,
+                        size: Some(16),
+                    }],
+                }],
+                color_targets: vec![ColorAttachment {
+                    target: Target::Surface,
+                    load: LoadOp::Clear,
+                    clear_value: [0.0; 4],
+                }],
+                depth: None,
+                vertex_count: 0,
+                instance_count: 1,
+            })],
+        }
+    }
+
+    fn resources_with(usage: BufferUsage, spec: PipelineSpec) -> Resources {
+        let mut resources = Resources::default();
+        resources.insert_buffer(BufferId::new(1), vec![0; 16], usage);
+        resources.insert_pipeline(PipelineId::new(1), spec);
+        resources
+    }
+
+    #[test]
+    fn a_storage_binding_requires_storage_usage() {
+        let resources = resources_with(BufferUsage::UNIFORM, pipeline_spec());
+        let error = storage_graph(BufferId::new(1))
+            .validate(&resources)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RenderError::IncompatibleResource {
+                kind: "storage",
+                id: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn a_storage_binding_validates_with_storage_usage() {
+        let resources = resources_with(BufferUsage::STORAGE, pipeline_spec());
+        storage_graph(BufferId::new(1))
+            .validate(&resources)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_storage_binding_below_its_declared_minimum_is_rejected() {
+        let mut spec = pipeline_spec();
+        spec.bind_group_layouts[0].entries[0].min_binding_size = Some(32);
+        let resources = resources_with(BufferUsage::STORAGE, spec);
+        let error = storage_graph(BufferId::new(1))
+            .validate(&resources)
+            .unwrap_err();
+        assert!(
+            matches!(&error, RenderError::InvalidGraph(message) if message.contains("minimum")),
+            "unexpected error: {error:?}"
+        );
+    }
 }

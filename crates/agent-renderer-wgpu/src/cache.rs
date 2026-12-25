@@ -6,8 +6,22 @@ use agent_renderer_core::{
 };
 
 pub struct CachedBuffer {
+    /// The identity version of the CPU buffer this GPU buffer was built for.
     pub version: u64,
+    /// The content revision last uploaded into this GPU buffer.
+    pub revision: u64,
     pub buffer: wgpu::Buffer,
+}
+
+/// What one `sync_buffers` call did to the GPU buffers.
+///
+/// `recreated` counts buffers a new identity version forced the backend to
+/// rebuild; `rewritten` counts buffers whose content revision it uploaded into
+/// the buffer it already had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferSync {
+    pub recreated: u64,
+    pub rewritten: u64,
 }
 
 pub struct CachedTexture {
@@ -26,6 +40,9 @@ pub fn buffer_usages(usage: BufferUsage) -> wgpu::BufferUsages {
     }
     if usage.uniform {
         usages |= wgpu::BufferUsages::UNIFORM;
+    }
+    if usage.storage {
+        usages |= wgpu::BufferUsages::STORAGE;
     }
     if usage.copy_dst {
         usages |= wgpu::BufferUsages::COPY_DST;
@@ -57,27 +74,49 @@ pub fn sync_buffers(
     queue: &wgpu::Queue,
     resources: &Resources,
     cache: &mut HashMap<BufferId, CachedBuffer>,
-) -> Result<(), RenderError> {
+) -> Result<BufferSync, RenderError> {
+    let mut sync = BufferSync::default();
     let mut live = HashSet::new();
     for (id, resource) in resources.buffers() {
         live.insert(id);
-        let changed = cache
+        let rebuilt = cache
             .get(&id)
             .map(|entry| entry.version != resource.version)
             .unwrap_or(true);
-        if changed {
+        if rebuilt {
             let buffer = create_buffer(device, queue, id, resource)?;
             cache.insert(
                 id,
                 CachedBuffer {
                     version: resource.version,
+                    revision: resource.revision,
                     buffer,
                 },
             );
+            sync.recreated = sync.recreated.saturating_add(1);
+            continue;
         }
+        let Some(entry) = cache.get_mut(&id) else {
+            continue;
+        };
+        if entry.revision == resource.revision {
+            continue;
+        }
+        if resource.bytes.len() as u64 > entry.buffer.size() {
+            return Err(RenderError::BufferLengthChanged {
+                id: id.0,
+                expected: entry.buffer.size() as usize,
+                found: resource.bytes.len(),
+            });
+        }
+        if !resource.bytes.is_empty() {
+            queue.write_buffer(&entry.buffer, 0, &resource.bytes);
+        }
+        entry.revision = resource.revision;
+        sync.rewritten = sync.rewritten.saturating_add(1);
     }
     cache.retain(|id, _| live.contains(id));
-    Ok(())
+    Ok(sync)
 }
 
 fn create_buffer(
@@ -148,4 +187,118 @@ pub fn sync_textures(
     }
     cache.retain(|id, _| live.contains(id));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A headless device, or `None` on a machine with no usable adapter.
+    fn gpu() -> Option<crate::WgpuRenderer> {
+        match pollster::block_on(crate::WgpuRenderer::new()) {
+            Ok(renderer) => Some(renderer),
+            Err(error) => {
+                eprintln!("skipping GPU test: {error}");
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn a_content_revision_rewrites_the_gpu_buffer_in_place() {
+        let Some(renderer) = gpu() else {
+            return;
+        };
+        let id = BufferId::new(5);
+        let mut resources = Resources::default();
+        let version = resources.insert_buffer(id, vec![0x11; 64], BufferUsage::UNIFORM);
+        let mut cache = HashMap::new();
+
+        let built =
+            sync_buffers(renderer.device(), renderer.queue(), &resources, &mut cache).unwrap();
+        assert_eq!(
+            built,
+            BufferSync {
+                recreated: 1,
+                rewritten: 0
+            }
+        );
+
+        for value in [0x22u8, 0x33, 0x44] {
+            let revision = resources.write_buffer(id, &[value; 64]).unwrap();
+            let sync =
+                sync_buffers(renderer.device(), renderer.queue(), &resources, &mut cache).unwrap();
+            assert_eq!(
+                sync,
+                BufferSync {
+                    recreated: 0,
+                    rewritten: 1
+                },
+                "a content revision must not rebuild the GPU buffer"
+            );
+            let cached = cache.get(&id).unwrap();
+            assert_eq!(
+                cached.version, version,
+                "the GPU buffer keeps the identity it was built with"
+            );
+            assert_eq!(
+                cached.revision, revision,
+                "the cache uploaded the new revision"
+            );
+            assert_eq!(cached.buffer.size(), 64);
+        }
+
+        let sync =
+            sync_buffers(renderer.device(), renderer.queue(), &resources, &mut cache).unwrap();
+        assert_eq!(
+            sync,
+            BufferSync::default(),
+            "an unchanged buffer is left alone"
+        );
+    }
+
+    #[test]
+    fn a_new_identity_version_rebuilds_the_gpu_buffer() {
+        let Some(renderer) = gpu() else {
+            return;
+        };
+        let id = BufferId::new(6);
+        let mut resources = Resources::default();
+        resources.insert_buffer(id, vec![0x11; 16], BufferUsage::UNIFORM);
+        let mut cache = HashMap::new();
+        sync_buffers(renderer.device(), renderer.queue(), &resources, &mut cache).unwrap();
+
+        resources.insert_buffer(id, vec![0x22; 32], BufferUsage::UNIFORM);
+        let sync =
+            sync_buffers(renderer.device(), renderer.queue(), &resources, &mut cache).unwrap();
+
+        assert_eq!(
+            sync,
+            BufferSync {
+                recreated: 1,
+                rewritten: 0
+            }
+        );
+        assert_eq!(cache.get(&id).unwrap().buffer.size(), 32);
+    }
+
+    #[test]
+    fn a_buffer_removed_from_the_resources_leaves_the_cache() {
+        let Some(renderer) = gpu() else {
+            return;
+        };
+        let id = BufferId::new(7);
+        let mut resources = Resources::default();
+        resources.insert_buffer(id, vec![0x11; 16], BufferUsage::UNIFORM);
+        let mut cache = HashMap::new();
+        sync_buffers(renderer.device(), renderer.queue(), &resources, &mut cache).unwrap();
+        assert_eq!(cache.len(), 1);
+
+        let empty = Resources::default();
+        sync_buffers(renderer.device(), renderer.queue(), &empty, &mut cache).unwrap();
+        assert!(
+            cache.is_empty(),
+            "the GPU buffer of a dropped id is released"
+        );
+    }
 }

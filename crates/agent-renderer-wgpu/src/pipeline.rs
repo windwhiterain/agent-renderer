@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::num::NonZeroU64;
 
 use agent_renderer_core::{
-    BindGroupLayoutSpec, BlendMode, CompareFunction, PipelineId, PipelineSpec, PrimitiveTopology,
-    RenderError, ShaderStages, VertexBufferLayoutSpec, VertexFormat,
+    BindGroupLayoutSpec, BlendMode, BufferBindingType, CompareFunction, PipelineId, PipelineSpec,
+    PrimitiveTopology, RenderError, ShaderStages, VertexBufferLayoutSpec, VertexFormat,
 };
 
 #[derive(Clone)]
@@ -54,6 +54,18 @@ impl PipelineCache {
         self.next_generation = self.next_generation.saturating_add(1);
         self.pipelines.insert(key, (spec.clone(), pipeline.clone()));
         Ok(pipeline)
+    }
+
+    /// Whether `generation` is still what `id` compiles to for some target formats.
+    ///
+    /// One pipeline id can be live at several generations at once, because the
+    /// same spec is compiled once per colour/depth format combination.
+    pub fn is_live(&self, id: PipelineId, generation: u64) -> bool {
+        self.pipelines
+            .iter()
+            .any(|((cached_id, _, _), (_, pipeline))| {
+                *cached_id == id && pipeline.generation == generation
+            })
     }
 
     fn create(
@@ -205,7 +217,12 @@ fn create_bind_group_layout(
             binding: entry.binding,
             visibility: shader_stages(entry.visibility),
             ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
+                ty: match entry.binding_type {
+                    BufferBindingType::Uniform => wgpu::BufferBindingType::Uniform,
+                    BufferBindingType::Storage { read_only } => {
+                        wgpu::BufferBindingType::Storage { read_only }
+                    }
+                },
                 has_dynamic_offset: false,
                 min_binding_size: entry.min_binding_size.and_then(NonZeroU64::new),
             },
